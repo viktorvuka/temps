@@ -12,7 +12,7 @@ Je l'ai faite pour moi, comme graphiste indépendant. Je voulais savoir combien 
 
 Dans la barre des menus, tu as le total de travail de la journée. Un clic ouvre un panneau avec le ruban de la journée, coloré par projet, où le non classé apparaît hachuré à l'heure où il s'est produit. Sur 7 jours, il laisse la place aux barres de la semaine, et sur 30 jours au calendrier du mois ; un clic sur un jour l'ouvre. En dessous viennent tes projets les plus longs, rangés sous leur domaine. Chaque ligne se déplie pour montrer ce qu'il y a dedans : des fichiers, des sites, des messages…
 
-Le temps non classé est en orange, parce que c'est le seul endroit où il y a quelque chose à faire. Sa carte montre les premières sources avec leur suggestion : un clic (ou Entrée) l'accepte sans quitter le panneau. Pour le reste, tu cliques sur une ligne, tu choisis jusqu'où va la règle (ce site ou tout le domaine, ce correspondant ou toute sa boîte, toute l'app, ou juste cette fois, sans règle), puis le projet. Les détails, sous la ligne, montrent les titres de fenêtre, l'adresse et les moments, et la suggestion dit d'où elle vient. S'il n'existe pas encore, tu tapes son nom et il est créé. La règle vaut aussi pour tout l'historique, et une barre « Annuler » reste affichée quelques secondes si tu t'es trompé.
+Le temps non classé est en orange, parce que c'est le seul endroit où il y a quelque chose à faire. Sa carte montre les premières sources avec leur suggestion : un clic (ou Entrée) l'accepte sans quitter le panneau. Pour le reste, tu cliques sur une ligne, tu choisis jusqu'où va la règle (ce site, un seul de ses dossiers, ou tout le domaine, ce correspondant ou toute sa boîte, toute l'app, ou juste cette fois, sans règle), puis le projet. Les détails, sous la ligne, montrent les titres de fenêtre, l'adresse et les moments, et la suggestion dit d'où elle vient. S'il n'existe pas encore, tu tapes son nom et il est créé. La règle vaut aussi pour tout l'historique, et une barre « Annuler » reste affichée quelques secondes si tu t'es trompé. Ensuite, ⌘Z défait encore le dernier geste. Chaque geste se voit tout de suite, sans attendre le recalcul.
 
 ![Classer une ligne](captures/fr/2-classer.png)
 
@@ -36,7 +36,7 @@ Sur un seul jour, l'histogramme laisse la place à un ruban coloré par projet, 
 
 Projets range tout en trois niveaux : le domaine (Studio, Enseignement, une asso…), le projet, et la mission quand un client revient pour un nouveau chantier. Un domaine a une nature (projets, activités comme le mail ou l'admin, hors travail) et une couleur, et chacun de ses projets en prend une nuance.
 
-À gauche, la liste. Tu y crées un domaine, un projet ou une mission, tu glisses un projet d'un domaine à l'autre, et tu renommes d'un double-clic. Le clic droit sert au reste : archiver un projet terminé (il sort des listes, son temps reste compté), fusionner deux projets, supprimer.
+À gauche, la liste. Tu y crées un domaine, un projet ou une mission, et tu renommes d'un double-clic. Tu glisses un projet entre deux autres pour changer l'ordre (ou d'un domaine à l'autre), sur un autre projet pour en faire une de ses missions, et une mission sur un domaine pour en refaire un projet. Le clic droit propose partout les mêmes actions, dans le même ordre : créer, renommer, ranger (monter, descendre, ou revenir à l'ordre alphabétique sur un domaine), fusionner ou archiver un projet terminé (il sort des listes, son temps reste compté), supprimer.
 
 À droite, la fiche du projet choisi. Tu y remplis les heures vendues, le montant du devis, si c'est facturable, et un objectif d'heures par semaine si tu veux. Le bilan te dit tout de suite s'il te reste de la marge ou si tu as dépassé. En dessous vient le détail de la période : les jours, les apps, les fichiers, les sites et les sessions.
 
@@ -104,7 +104,7 @@ Au premier lancement, Temps crée `rules.toml` en copiant `rules.example.fr.toml
 | `[projets]` | Les fiches : heures vendues, montant HT, facturable, et les autres noms du projet (`aussi`). |
 | `[partages]` | Les sources partagées entre projets : elles suivent le projet qui les entoure. |
 | `[reperes]` | Les objectifs ou les plafonds de la semaine. |
-| `[domaines]` | Les domaines, dans leur ordre : leur nature et les projets qu'ils contiennent. |
+| `[domaines]` | Les domaines, dans leur ordre : leur nature, les projets qu'ils contiennent, et l'ordre choisi de ces projets (`ordre`). |
 | `[missions]` | La date de départ d'une mission. |
 | `[couleurs]` | La couleur d'un domaine. |
 | `[archives]`, `[fusions]` | Les projets archivés, et ceux qui ont été fusionnés dans un autre. |
@@ -113,7 +113,7 @@ Au premier lancement, Temps crée `rules.toml` en copiant `rules.example.fr.toml
 
 ## Raccourcis
 
-Quand la fenêtre est ouverte, Temps a son propre menu : ⌘1 à ⌘3 pour la vue d'ensemble, Projets et Bilan, ⌘0 pour À classer, ⌘E pour exporter le mois en cours.
+Quand la fenêtre est ouverte, Temps a son propre menu : ⌘1 à ⌘3 pour la vue d'ensemble, Projets et Bilan, ⌘0 pour À classer, ⌘E pour exporter le mois en cours, ⌘Z pour défaire le dernier geste.
 
 ## Mode démo
 

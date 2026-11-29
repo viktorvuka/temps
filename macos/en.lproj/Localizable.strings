@@ -301,3 +301,13 @@
 "Jour précédent" = "Previous day";
 "Jour suivant" = "Next day";
 "Plus" = "More";
+"Ce chemin : %@" = "This path: %@";
+"Rétablir" = "Redo";
+"Annulé : %@" = "Undone: %@";
+"Projets réordonnés" = "Projects reordered";
+"%@ trié par ordre alphabétique" = "%@ sorted alphabetically";
+"%@ devient un projet" = "%@ is now a project";
+"%@ devient une mission de %@" = "%@ is now a mission of %@";
+"Trier les projets par ordre alphabétique" = "Sort projects alphabetically";
+"Déplacer vers…" = "Move to…";
+"%d autres" = "%d more";

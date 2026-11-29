@@ -12,7 +12,7 @@ I built it for my own use as an independent graphic designer: I wanted to know h
 
 **In the menu bar**, today's total of work. Click it and a panel shows the day as a ribbon colored by project, where unsorted time appears hatched at the hour it happened. Over 7 days it gives way to the week's bars, over 30 days to a month calendar; click a day to open it. Below come your longest projects, grouped under their domain. Each line opens up on what it is made of: files, websites, messages…
 
-**Sorting what is unsorted.** “Unsorted” time is orange, because it is the one thing to act on. Its card shows the first sources with their suggestion: one click (or Return) accepts it without leaving the panel. Otherwise, click a line to open the Sort screen: choose the scope (this site or the whole domain, this contact or the whole mailbox, the whole app, or just this once, with no rule), then the project, which you can create by typing its name. The details under the line show the window titles, the address and the moments, and the suggestion says where it comes from. It is the same screen wherever you file something: a line in the panel or the window, sorted or not, a slot of the ribbon, a file in a project's sheet. The rule applies to all past time too, and an “Undo” bar stays for a few seconds.
+**Sorting what is unsorted.** “Unsorted” time is orange, because it is the one thing to act on. Its card shows the first sources with their suggestion: one click (or Return) accepts it without leaving the panel. Otherwise, click a line to open the Sort screen: choose the scope (this site, one of its folders, or the whole domain, this contact or the whole mailbox, the whole app, or just this once, with no rule), then the project, which you can create by typing its name. The details under the line show the window titles, the address and the moments, and the suggestion says where it comes from. It is the same screen wherever you file something: a line in the panel or the window, sorted or not, a slot of the ribbon, a file in a project's sheet. The rule applies to all past time too, and an “Undo” bar stays for a few seconds; after that, ⌘Z still undoes the last action. Every action shows right away, without waiting for the recount.
 
 ![Sorting a line](captures/en/2-classer.png)
 
@@ -32,7 +32,7 @@ On a single day, the chart gives way to a ribbon colored by project, with detail
 
 **Projects** sorts everything on three levels: the domain (Studio, Teaching, a non-profit…), the project, and the mission when a client comes back for a new job. A domain has a nature (projects, activities such as mail or admin, off work) and a color, and each of its projects takes a shade of it.
 
-On the left, the list. Create a domain, a project or a mission there, drag a project from one domain to another, double-click to rename. Right-click does the rest: archive a finished project (it leaves the lists, its time still counts), merge two projects, delete.
+On the left, the list. Create a domain, a project or a mission there, and double-click to rename. Drag a project between two others to reorder (or into another domain), onto another project to make it one of its missions, and a mission onto a domain to make it a project again. Right-click offers the same actions everywhere, in the same order: create, rename, arrange (move up, move down, or back to alphabetical order on a domain), merge or archive a finished project (it leaves the lists, its time still counts), delete.
 
 On the right, the sheet of the selected project. Fill in the hours sold, the amount of the quote, billable or not, and a weekly target if you want one. The review tells you right away whether there is time to spare or you went over. Below comes the detail of the period: days, apps, files, websites and sessions.
 
@@ -101,7 +101,7 @@ On first launch, Temps creates `rules.toml` from `rules.example.toml`: in `~/Lib
 | `[projets]` | Project sheets: hours sold (`vendu`), amount excl. tax in your Mac's currency (`montant`), billable (`facturable`), other names of the project (`aussi`). |
 | `[partages]` | Sources shared across projects: they follow the project around them. |
 | `[reperes]` | Weekly targets (`heures`) or caps (`plafond`). |
-| `[domaines]` | Domains, in their order: their nature and the projects they hold. |
+| `[domaines]` | Domains, in their order: their nature, the projects they hold, and the chosen order of those projects (`ordre`). |
 | `[missions]` | The start date of a mission. |
 | `[couleurs]` | The color of a domain. |
 | `[archives]`, `[fusions]` | Archived projects, and projects merged into another one. |
@@ -110,7 +110,7 @@ On first launch, Temps creates `rules.toml` from `rules.example.toml`: in `~/Lib
 
 ## Shortcuts
 
-While the window is open, Temps has its own menu: ⌘1 to ⌘3 for Overview, Projects and Review, ⌘0 for To sort, ⌘E to export the current month.
+While the window is open, Temps has its own menu: ⌘1 to ⌘3 for Overview, Projects and Review, ⌘0 for To sort, ⌘E to export the current month, ⌘Z to undo the last action.
 
 ## Demo mode
 

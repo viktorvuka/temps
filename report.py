@@ -189,7 +189,8 @@ def domaines():
     d'origine tiennent lieu de domaines (sans projets attribués : chaque projet y va selon sa famille)."""
     d = REGLES.get("domaines", {})
     if d:
-        return [{"nom": n, "nature": v.get("nature", "projets"), "projets": list(v.get("projets", []))} for n, v in d.items()]
+        return [{"nom": n, "nature": v.get("nature", "projets"), "projets": list(v.get("projets", [])),
+                 "ordre": list(v.get("ordre", []))} for n, v in d.items()]
     return [{"nom": tr("Projets", "Projects"), "nature": "projets", "projets": []},
             {"nom": tr("Activités", "Activities"), "nature": "activites", "projets": []},
             {"nom": tr("Hors travail", "Off work"), "nature": "hors_travail", "projets": []}]

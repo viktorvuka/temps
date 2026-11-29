@@ -85,14 +85,27 @@ struct SectionFiche<Contenu: View>: View {
 struct ChampAutreNom: View {
     let ajouter: (String) -> Void
     @State private var texte = ""
+    @State private var edition = false
+    @FocusState private var focus: Bool
     var body: some View {
-        TextField(L("Ajouter un nom"), text: $texte)
-            .textFieldStyle(.roundedBorder).font(.system(size: 13)).frame(width: 150)
-            .onSubmit {
-                let n = texte.trimmingCharacters(in: .whitespaces)
-                if !n.isEmpty { ajouter(n) }
-                texte = ""
-            }
+        // comme les autres zones éditables : un lien au repos, un champ seulement au clic
+        if edition {
+            TextField(L("Ajouter un nom"), text: $texte)
+                .textFieldStyle(.roundedBorder).font(.system(size: 13)).frame(width: 150)
+                .focused($focus)
+                .onAppear { focus = true }
+                .onSubmit {
+                    let n = texte.trimmingCharacters(in: .whitespaces)
+                    if !n.isEmpty { ajouter(n) }
+                    texte = ""
+                    edition = false
+                }
+                .onExitCommand { texte = ""; edition = false }
+                .onChange(of: focus) { _, f in if !f { texte = ""; edition = false } }
+        } else {
+            Button { edition = true } label: { Label(L("Ajouter un nom"), systemImage: "plus") }
+                .buttonStyle(StyleContour())
+        }
     }
 }
 
@@ -275,10 +288,7 @@ struct FicheProjet: View {
                 ForEach(liste, id: \.self) { n in
                     HStack(spacing: 5) {
                         Text(n)
-                        Button { ecrire(liste.filter { $0 != n }) } label: {
-                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                        }
-                        .buttonStyle(StyleLien(couleur: Color.texteDiscret))
+                        BoutonIcone(icone: "xmark", aide: L("Retirer « %@ »", n), couleur: .texteDiscret) { ecrire(liste.filter { $0 != n }) }
                         .accessibilityLabel(L("Retirer « %@ »", n))
                     }
                     .font(.system(size: 13))
@@ -315,13 +325,10 @@ struct FicheProjet: View {
                     if let debut {
                         DatePicker("", selection: Binding(get: { debut }, set: { d in Task { await etat.dater(c, d) } }),
                                    displayedComponents: .date).labelsHidden().fixedSize()
-                        Button(L("Retirer la date")) { Task { await etat.dater(c, nil) } }
-                            .buttonStyle(StyleLien(couleur: Color.texteDiscret)).font(.system(size: 11))
+                        BoutonIcone(icone: "xmark", aide: L("Retirer la date"), couleur: .texteDiscret) { Task { await etat.dater(c, nil) } }
                     } else {
-                        Button { Task { await etat.dater(c, Date()) } } label: {
-                            Label(L("Date de départ"), systemImage: "plus").font(.system(size: 13, weight: .medium))
-                        }
-                        .buttonStyle(StyleLien())
+                        Button { Task { await etat.dater(c, Date()) } } label: { Label(L("Date de départ"), systemImage: "plus") }
+                            .buttonStyle(StyleContour())
                     }
                 }
             }
@@ -418,15 +425,16 @@ struct LigneBarre: View {
                 HStack {
                     Text(contexte ? (l.contexte ?? "") : l.detail.nomApp).lineLimit(1)
                     Spacer()
-                    if contexte && survol {
-                        Button {
+                    if contexte {
+                        // toujours là, invisible hors survol : la ligne ne change pas de taille quand il apparaît
+                        BoutonIcone(icone: "arrow.turn.up.right", aide: L("Déplacer vers…")) {
                             var d = l.detail
                             d.dans = etat.projetChoisi ?? ""
                             etat.classerFenetre = d
-                        } label: {
-                            Label(L("Déplacer"), systemImage: "arrow.turn.up.right").font(.system(size: 11, weight: .medium))
                         }
-                        .buttonStyle(StyleLien())
+                        .opacity(survol ? 1 : 0)
+                        .allowsHitTesting(survol)
+                        .accessibilityHidden(!survol)
                     }
                     Text(duree(l.secondes)).monospacedDigit().foregroundStyle(Color.texteDiscret)
                 }
@@ -462,6 +470,8 @@ struct Domaine: Codable, Identifiable, Hashable {
     var nom: String
     var nature: String
     var projets: [String]
+    /// L'ordre des projets choisi à la main (préfixes) ; vide ou absent : ordre alphabétique.
+    var ordre: [String]? = nil
     var id: String { nom }
     var famille: String { nature == "activites" ? activites : nature == "hors_travail" ? horsTravail : familleProjets }
 }
@@ -513,8 +523,11 @@ extension Etat {
             range[d, default: [:]][prefixe, default: (nom, [])].cats.append(c)
         }
         return domaines.map { d in
-            NoeudDomaine(domaine: d, projets: (range[d.nom] ?? [:]).map { NoeudProjet(nom: $0.value.nom, prefixe: $0.key, cats: $0.value.cats.sorted { $0.nom.lowercased() < $1.nom.lowercased() }) }
-                .sorted { ($0.prefixe == d.nom ? 0 : 1, $0.nom.lowercased()) < ($1.prefixe == d.nom ? 0 : 1, $1.nom.lowercased()) })
+            let ordre = d.ordre ?? []
+            // le projet qui porte le nom du domaine d'abord, puis l'ordre choisi, puis l'alphabet
+            func rang(_ p: NoeudProjet) -> Int { p.prefixe == d.nom ? -1 : (ordre.firstIndex(of: p.prefixe) ?? Int.max) }
+            return NoeudDomaine(domaine: d, projets: (range[d.nom] ?? [:]).map { NoeudProjet(nom: $0.value.nom, prefixe: $0.key, cats: $0.value.cats.sorted { $0.nom.lowercased() < $1.nom.lowercased() }) }
+                .sorted { a, b in rang(a) != rang(b) ? rang(a) < rang(b) : a.nom.lowercased() < b.nom.lowercased() })
         }
     }
 
@@ -523,7 +536,7 @@ extension Etat {
         arbre.map { n in
             var premiers: [String] = []
             for p in n.projets { let x = p.prefixe.components(separatedBy: " / ")[0]; if !premiers.contains(x) { premiers.append(x) } }
-            return Domaine(nom: n.domaine.nom, nature: n.domaine.nature, projets: premiers)
+            return Domaine(nom: n.domaine.nom, nature: n.domaine.nature, projets: premiers, ordre: n.domaine.ordre)
         }
     }
 
@@ -551,7 +564,11 @@ extension Etat {
     }
 
     func ecrireDomaines(_ l: [Domaine], message: String) async {
-        let corps: [[String: Any]] = l.map { ["nom": $0.nom, "nature": $0.nature, "projets": $0.projets] }
+        let corps: [[String: Any]] = l.map { d in
+            var t: [String: Any] = ["nom": d.nom, "nature": d.nature, "projets": d.projets]
+            if let o = d.ordre, !o.isEmpty { t["ordre"] = o }
+            return t
+        }
         await modifier("domaines", ["domaines": corps], message: message) { r in ("restaurer", ["texte": r.avant ?? ""]) }
     }
 
@@ -571,6 +588,73 @@ extension Etat {
     func natureDomaine(_ nom: String, _ nature: String) async {
         await ecrireDomaines(domainesComplets.map { var d = $0; if d.nom == nom { d.nature = nature }; return d },
                              message: L("%@ : %@", nom, L(Domaine(nom: "", nature: nature, projets: []).famille)))
+    }
+
+    /// Monter ou descendre un projet dans son domaine : l'ordre affiché devient l'ordre choisi.
+    func deplacerProjet(_ prefixe: String, _ sens: Int) async {
+        guard let n = arbre.first(where: { $0.projets.contains { $0.prefixe == prefixe } }) else { return }
+        var l = n.projets.map(\.prefixe).filter { $0 != n.domaine.nom }
+        guard let i = l.firstIndex(of: prefixe), l.indices.contains(i + sens) else { return }
+        l.swapAt(i, i + sens)
+        await ecrireDomaines(domainesComplets.map { var d = $0; if d.nom == n.domaine.nom { d.ordre = l }; return d },
+                             message: L("Projets réordonnés"))
+    }
+
+    /// Le domaine revient à l'ordre alphabétique.
+    func trierDomaine(_ nom: String) async {
+        await ecrireDomaines(domainesComplets.map { var d = $0; if d.nom == nom { d.ordre = nil }; return d },
+                             message: L("%@ trié par ordre alphabétique", nom))
+    }
+
+    /// Une mission sortie de son projet devient un projet du domaine où on la dépose (à une place donnée, si on l'a glissée entre deux projets).
+    func promouvoir(_ c: Categorie, dans d: Domaine, avant: String?? = .none) async {
+        let nom = c.nom.components(separatedBy: " / ").last ?? c.nom
+        let prefixe = d.projets.contains(d.nom) ? d.nom + " / " + nom : nom
+        if d.projets.contains(d.nom) {
+            await poser("noms", c.cle, prefixe, message: L("%@ devient un projet", nom))
+        } else {
+            await poser("noms", c.cle, prefixe, message: L("%@ devient un projet", nom))
+            await rangerProjet(nom, dans: d.nom)
+        }
+        if case .some(let a) = avant { await placerProjet(prefixe, avant: a, dans: d.nom) }
+    }
+
+    /// Glissé entre deux projets : il prend cette place (et change de domaine s'il venait d'ailleurs).
+    func placerProjet(_ prefixe: String, avant: String?, dans domaine: String) async {
+        guard let dest = arbre.first(where: { $0.domaine.nom == domaine }) else { return }
+        var final = prefixe
+        if !dest.projets.contains(where: { $0.prefixe == prefixe }) {
+            if dest.estGroupe {
+                await deplacerBranche(prefixe, vers: domaine)
+                final = domaine + " / " + (prefixe.components(separatedBy: " / ").last ?? prefixe)
+            } else if !prefixe.contains(" / ") {
+                await rangerProjet(prefixe, dans: domaine)
+            } else {
+                return
+            }
+        }
+        // l'ordre se lit après le déplacement, que la prévision a déjà appliqué
+        guard let n = arbre.first(where: { $0.domaine.nom == domaine }) else { return }
+        var l = n.projets.map(\.prefixe).filter { $0 != n.domaine.nom && $0 != final }
+        if let a = avant, let i = l.firstIndex(of: a) { l.insert(final, at: i) } else { l.append(final) }
+        guard l != (n.domaine.ordre ?? []) else { return }
+        await ecrireDomaines(domainesComplets.map { var d = $0; if d.nom == domaine { d.ordre = l }; return d },
+                             message: L("Projets réordonnés"))
+    }
+
+    /// Un projet déposé sur un autre en devient une mission ; ses propres missions passent au projet d'accueil.
+    func fondreProjet(_ source: String, dans cible: String) async {
+        guard source != cible, !cible.hasPrefix(source + " / ") else { return }
+        let nomSource = source.components(separatedBy: " / ").last ?? source
+        let liste: [[String: Any]] = categories.filter { $0.nom == source || $0.nom.hasPrefix(source + " / ") }.map { c in
+            let reste = c.nom == source ? nomSource : (c.nom.components(separatedBy: " / ").last ?? c.nom)
+            return ["section": "noms", "motif": c.cle, "valeur": cible + " / " + reste]
+        }
+        guard !liste.isEmpty else { return }
+        let nomCible = cible.components(separatedBy: " / ").last ?? cible
+        await modifier("lot", ["regles": liste], message: L("%@ devient une mission de %@", nomSource, nomCible)) { r in
+            ("restaurer", ["texte": r.avant ?? ""])
+        }
     }
 
     func deplacerDomaine(_ nom: String, _ sens: Int) async {
@@ -785,7 +869,7 @@ struct FormulairePlage: View {
                     HStack {
                         Text(etat.categories.first { $0.cle == p }?.nom ?? p).font(.system(size: 13, weight: .semibold))
                         Spacer()
-                        Button(L("Changer")) { choisi = nil }.buttonStyle(StyleLien())
+                        Button(L("Changer")) { choisi = nil }.buttonStyle(StyleContour())
                     }
                 } else {
                     TextField(L("Chercher un projet"), text: $recherche).textFieldStyle(.roundedBorder)
@@ -865,10 +949,8 @@ struct SectionPlages: View {
                         .padding(.vertical, 2)
                     }
                 }
-                Button { ouvert = true } label: {
-                    Label(L("Nouvelle plage"), systemImage: "plus").font(.system(size: 13, weight: .medium))
-                }
-                .buttonStyle(StyleLien())
+                Button { ouvert = true } label: { Label(L("Nouvelle plage"), systemImage: "plus") }
+                .buttonStyle(StyleContour())
                 .padding(.top, liste.isEmpty ? 0 : 4)
                 .popover(isPresented: $ouvert, arrowEdge: .bottom) {
                     FormulairePlage(cle: cleDefaut) { ouvert = false }.environmentObject(etat)

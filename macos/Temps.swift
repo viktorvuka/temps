@@ -367,9 +367,10 @@ struct Rattrapage {
 /// Ce qui vient d'être fait, et l'appel qui le défait.
 struct Rangement {
     let message: String
-    let chemin: String
-    let corps: [String: Any]
-    let id = UUID()
+    /// L'appel qui défait ; vide tant que le moteur n'a pas répondu (la barre s'affiche dès le geste).
+    var chemin: String
+    var corps: [String: Any]
+    var id = UUID()
 }
 
 enum Ecran: Equatable {
@@ -594,6 +595,11 @@ final class Etat: ObservableObject {
     @Published var familles: [Famille] = []
     @Published var categories: [Categorie] = []
     @Published var rangement: Rangement?
+    /// Les appels qui défont, une fois le moteur répondu (la barre a pu partir avant).
+    var rangementsResolus: [UUID: Rangement] = [:]
+    /// Les derniers gestes, du plus ancien au plus récent : ⌘Z les défait un à un.
+    var historique: [Rangement] = []
+    private var ecrituresEnCours = 0
     @Published var rattrapage: Rattrapage?
     @Published var aClasserCourant: Detail?
     @Published var missions: [String: [String: String]] = [:]
@@ -807,20 +813,162 @@ final class Etat: ObservableObject {
     /// Envoie une modification, recharge, et affiche la barre « Annuler » pendant 8 s.
     func modifier(_ chemin: String, _ corps: [String: Any], message: String,
                   annulation: (Retour) -> (String, [String: Any])) async {
+        // le geste se voit tout de suite : l'écran prend le résultat attendu et la barre « Annuler » s'affiche ;
+        // le moteur confirme ensuite, et le rechargement remet l'écran au juste si la prévision diffère
+        let fait = Rangement(message: message, chemin: "", corps: [:])
+        ecrituresEnCours += 1
+        withAnimation(mouvement(.snappy(duration: 0.18))) {
+            predire(chemin, corps)
+            rangement = fait
+        }
+        // la barre reste 8 s, sans retenir ce qui suit (une seconde écriture, une liste à relire)
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if rangement?.id == fait.id { withAnimation(mouvement(.snappy)) { rangement = nil } }
+        }
         do {
             let r = try await envoyer(chemin, corps)
-            if let e = r.erreur { signaler(e); return }
-            let (c, k) = annulation(r)
-            let fait = Rangement(message: message, chemin: c, corps: k)
-            withAnimation(mouvement(.snappy)) { rangement = fait }
-            await rechargerTout()
-            // la barre reste 8 s, sans retenir ce qui suit (une seconde écriture, une liste à relire)
-            Task {
-                try? await Task.sleep(for: .seconds(8))
-                if rangement?.id == fait.id { withAnimation(mouvement(.snappy)) { rangement = nil } }
+            if let e = r.erreur {
+                if rangement?.id == fait.id { rangement = nil }
+                signaler(e)
+                finirEcriture()
+                return
             }
+            let (c, k) = annulation(r)
+            let resolu = Rangement(message: message, chemin: c, corps: k, id: fait.id)
+            rangementsResolus[fait.id] = resolu
+            historique.append(resolu)
+            if historique.count > 50 { historique.removeFirst() }
+            if rangement?.id == fait.id { rangement?.chemin = c; rangement?.corps = k }
+            finirEcriture()
         } catch {
+            if rangement?.id == fait.id { rangement = nil }
             signaler(L("Modification non écrite : serveur injoignable sur le port 8230."))
+            finirEcriture()
+        }
+    }
+
+    /// Les gestes rapprochés ne se rechargent qu'une fois, quand le dernier est écrit :
+    /// un rechargement plus ancien n'efface jamais la prévision d'un geste plus récent.
+    private func finirEcriture() {
+        ecrituresEnCours = Swift.max(0, ecrituresEnCours - 1)
+        guard ecrituresEnCours == 0 else { return }
+        Task { await rechargerTout() }
+    }
+
+    /// Archive un projet avec toutes ses missions, en une seule annulation.
+    func archiverProjet(_ cats: [Categorie], nom: String) async {
+        let liste: [[String: Any]] = cats.map { ["section": "archives", "motif": $0.cle, "valeur": true] }
+        guard !liste.isEmpty else { return }
+        await modifier("lot", ["regles": liste], message: L("« %@ » archivé", nom)) { r in ("restaurer", ["texte": r.avant ?? ""]) }
+    }
+
+    /// ⌘Z : défait le dernier geste, que sa barre soit encore là ou non.
+    func annulerDernier() async {
+        if rangement != nil { await annuler(); return }
+        guard let r = historique.popLast() else { return }
+        withAnimation(mouvement(.snappy)) { rangement = Rangement(message: L("Annulé : %@", r.message), chemin: "", corps: [:]) }
+        let affiche = rangement?.id
+        _ = try? await envoyer(r.chemin, r.corps)
+        await rechargerTout()
+        if r.chemin.hasPrefix("manuel") { await chargerSaisies() }
+        try? await Task.sleep(for: .seconds(3))
+        if rangement?.id == affiche { withAnimation(mouvement(.snappy)) { rangement = nil } }
+    }
+
+    // MARK: Prévisions : ce qu'un geste change à l'écran, avant la réponse du moteur
+
+    /// Renommer, fusionner, archiver, ranger des domaines : l'état local prend le résultat attendu.
+    func predire(_ chemin: String, _ corps: [String: Any]) {
+        if chemin == "lot", let l = corps["regles"] as? [[String: Any]] {
+            l.forEach { predire("regle", $0) }
+            return
+        }
+        if chemin == "domaines", let l = corps["domaines"] as? [[String: Any]] {
+            domaines = l.compactMap { d in
+                guard let nom = d["nom"] as? String else { return nil }
+                return Domaine(nom: nom, nature: d["nature"] as? String ?? "projets", projets: d["projets"] as? [String] ?? [],
+                               ordre: d["ordre"] as? [String])
+            }
+            return
+        }
+        if chemin == "supprimer", let cle = corps["cle"] as? String {
+            categories.removeAll { $0.cle == cle }
+            return
+        }
+        if chemin == "annuler", corps["avant"] is NSNull, let section = corps["section"] as? String, let motif = corps["motif"] as? String {
+            if section == "archives" {
+                categories = categories.map { c in c.cle == motif ? { var x = c; x.archive = false; return x }() : c }
+            } else if section == "noms" {
+                renommerLocal(motif, motif)
+            }
+            return
+        }
+        guard chemin == "regle", let section = corps["section"] as? String, let motif = corps["motif"] as? String else { return }
+        switch section {
+        case "noms": if let nom = corps["valeur"] as? String { renommerLocal(motif, nom) }
+        case "fusions": if let cible = corps["valeur"] as? String { fusionnerLocal(motif, dans: cible) }
+        case "archives":
+            categories = categories.map { c in
+                guard c.cle == motif else { return c }
+                var x = c; x.archive = corps["valeur"] as? Bool ?? true; return x
+            }
+        default: break
+        }
+    }
+
+    private func refaire(_ f: [Famille], _ transformer: (Poste) -> Poste?) -> [Famille] {
+        f.map { fa in
+            let postes = fa.postes.compactMap(transformer)
+            return Famille(nom: fa.nom, secondes: postes.reduce(0) { $0 + $1.secondes }, postes: postes)
+        }
+    }
+
+    func renommerLocal(_ cle: String, _ nom: String) {
+        categories = categories.map { c in
+            c.cle == cle ? Categorie(cle: c.cle, nom: nom, famille: c.famille, archive: c.archive, mission_de: c.mission_de, missions: c.missions) : c
+        }
+        let t: (Poste) -> Poste? = { p in p.cle == cle ? Poste(cle: p.cle, nom: nom, secondes: p.secondes, detail: p.detail) : p }
+        familles = refaire(familles, t)
+        famillesFenetre = refaire(famillesFenetre, t)
+    }
+
+    func fusionnerLocal(_ source: String, dans cible: String) {
+        categories.removeAll { $0.cle == source }
+        let nomCible = categories.first { $0.cle == cible }?.nom ?? cible
+        func fondre(_ f: [Famille]) -> [Famille] {
+            guard let src = f.flatMap(\.postes).first(where: { $0.cle == source }) else { return f }
+            let dejaLa = f.flatMap(\.postes).contains { $0.cle == cible }
+            return refaire(f) { p in
+                if p.cle == source { return dejaLa ? nil : Poste(cle: cible, nom: nomCible, secondes: p.secondes, detail: p.detail) }
+                if p.cle == cible { return Poste(cle: p.cle, nom: p.nom, secondes: p.secondes + src.secondes, detail: p.detail + src.detail) }
+                return p
+            }
+        }
+        familles = fondre(familles)
+        famillesFenetre = fondre(famillesFenetre)
+    }
+
+    /// Une ligne qu'on vient de classer quitte sa liste tout de suite, et rejoint son projet s'il est affiché
+    /// (le rechargement remet ensuite les chiffres au juste).
+    func retirerLocal(_ d: Detail, vers cle: String? = nil) {
+        let t: (Poste) -> Poste? = { p in
+            if p.cle == cle, !p.detail.contains(where: { $0.id == d.id }) {
+                return Poste(cle: p.cle, nom: p.nom, secondes: p.secondes + d.secondes, detail: (p.detail + [d]).sorted { $0.secondes > $1.secondes })
+            }
+            guard p.detail.contains(where: { $0.id == d.id }) else { return p }
+            let reste = p.detail.filter { $0.id != d.id }
+            let sec = Swift.max(0, p.secondes - d.secondes)
+            return reste.isEmpty && sec < 60 ? nil : Poste(cle: p.cle, nom: p.nom, secondes: sec, detail: reste)
+        }
+        familles = refaire(familles, t)
+        famillesFenetre = refaire(famillesFenetre, t)
+        aRattraper.removeAll { $0.id == d.id }
+        // la fiche du projet d'où la ligne part
+        if let f = detailProjet, f.cle != cle, f.contextes.contains(where: { $0.app == d.app && ($0.contexte ?? "") == d.contexte }) {
+            let reste = f.contextes.filter { !($0.app == d.app && ($0.contexte ?? "") == d.contexte) }
+            let parti = f.contextes.filter { $0.app == d.app && ($0.contexte ?? "") == d.contexte }.reduce(0) { $0 + $1.secondes }
+            detailProjet = DetailProjet(cle: f.cle, total: Swift.max(0, f.total - parti), jours: f.jours, apps: f.apps, contextes: reste, sous: f.sous)
         }
     }
 
@@ -852,9 +1000,12 @@ final class Etat: ObservableObject {
         }
     }
 
-    func classer(_ p: Portee, dans cle: String, enFile: Bool = false) async {
+    func classer(_ p: Portee, dans cle: String, enFile: Bool = false, source: Detail? = nil) async {
         let nom = categories.first { $0.cle == cle }?.nom ?? cle
         let (debut, fin) = bornesUneFois(dansFenetre: enFile || classerFenetre != nil)
+        // la ligne classée part tout de suite, quel que soit l'endroit d'où on l'a classée
+        var classee = source ?? (enFile ? aClasserCourant : classerFenetre)
+        if classee == nil, case .classer(let x) = ecran { classee = x }
         if enFile, let d = aClasserCourant {
             rattrapage?.faits += 1
             rattrapage?.ecartes.insert(d.id)
@@ -863,6 +1014,7 @@ final class Etat: ObservableObject {
             withAnimation(mouvement(.snappy)) { ecran = .tableau }
         }
         classerFenetre = nil
+        if let d = classee, d.creneau == nil { withAnimation(mouvement(.snappy(duration: 0.18))) { retirerLocal(d, vers: cle) } }
         if p.section == "creneau" {
             let b = p.motif.split(separator: "|").compactMap { Double($0) }
             if b.count == 2 {
@@ -958,8 +1110,9 @@ final class Etat: ObservableObject {
     /// Glissé sur une autre catégorie : devient « Groupe / Feuille » et rejoint la famille de la cible.
     func imbriquer(_ c: Categorie, dans cible: Categorie) async {
         guard c.cle != cible.cle else { return }
-        let groupe = cible.groupe ?? cible.nom
-        await poser("noms", c.cle, "\(groupe) / \(c.feuille)", message: L("%@ rangé sous %@", c.feuille, groupe))
+        let groupe = placer(cible.nom, famille: cible.famille).prefixe
+        let nom = c.nom.components(separatedBy: " / ").last ?? c.nom
+        await poser("noms", c.cle, "\(groupe) / \(nom)", message: L("%@ rangé sous %@", nom, groupe.components(separatedBy: " / ").last ?? groupe))
         if c.famille != cible.famille {
             _ = try? await envoyer("famille", ["cle": c.cle, "famille": cible.famille])
             await rechargerTout()
@@ -988,6 +1141,7 @@ final class Etat: ObservableObject {
             return ["section": p.section, "motif": p.motif, "valeur": s]
         }
         guard !liste.isEmpty else { return }
+        withAnimation(mouvement(.snappy(duration: 0.18))) { details.filter { $0.suggestion != nil }.forEach { retirerLocal($0, vers: $0.suggestion) } }
         await modifier("lot", ["regles": liste], message: L("%d suggestions acceptées", liste.count)) { r in
             ("restaurer", ["texte": r.avant ?? ""])
         }
@@ -1033,6 +1187,17 @@ final class Etat: ObservableObject {
         await poser("fusions", c.cle, cible, message: L("« %@ » fusionné dans %@", c.nom, nom))
     }
 
+    /// Fusionne tout un projet (sa catégorie, ses doublons et ses missions) dans une autre catégorie, en une seule annulation.
+    func fusionnerProjet(_ cats: [Categorie], nom: String, dans cible: String) async {
+        let liste: [[String: Any]] = cats.filter { $0.cle != cible }.map { ["section": "fusions", "motif": $0.cle, "valeur": cible] }
+        guard !liste.isEmpty else { return }
+        let nomCible = categories.first { $0.cle == cible }?.nom ?? cible
+        if let c = projetChoisi, cats.contains(where: { $0.cle == c || "groupe:" + nom == c }) { projetChoisi = cible }
+        await modifier("lot", ["regles": liste], message: L("« %@ » fusionné dans %@", nom, nomCible)) { r in
+            ("restaurer", ["texte": r.avant ?? ""])
+        }
+    }
+
     func supprimer(_ c: Categorie) async {
         await modifier("supprimer", ["cle": c.cle], message: L("%@ supprimé", c.nom)) { r in
             ("restaurer", ["texte": r.avant ?? ""])
@@ -1052,8 +1217,17 @@ final class Etat: ObservableObject {
     }
 
     func annuler() async {
-        guard let r = rangement else { return }
+        guard var r = rangement else { return }
         withAnimation(mouvement(.snappy)) { rangement = nil }
+        // annulé avant la réponse du moteur : on attend l'appel qui défait (5 s au plus)
+        var essais = 0
+        while r.chemin.isEmpty, essais < 50 {
+            if let x = rangementsResolus[r.id] { r = x; break }
+            try? await Task.sleep(for: .milliseconds(100))
+            essais += 1
+        }
+        guard !r.chemin.isEmpty else { await rechargerTout(); return }
+        historique.removeAll { $0.id == r.id }
         _ = try? await envoyer(r.chemin, r.corps)
         await rechargerTout()
         if r.chemin.hasPrefix("manuel") { await chargerSaisies() }
@@ -1253,6 +1427,8 @@ struct NomModifiable: View {
     var style: AnyShapeStyle = AnyShapeStyle(.primary)
     @State private var edition = false
     @State private var brouillon = ""
+    /// Le nouveau nom, affiché dès la validation, jusqu'à ce que l'état de l'app le confirme.
+    @State private var enAttente: String?
     @FocusState private var focus: Bool
 
     var body: some View {
@@ -1268,7 +1444,9 @@ struct NomModifiable: View {
                 .onChange(of: focus) { _, f in if !f && edition { valider() } }
                 .onAppear { focus = true }
         } else {
-            Text(affiche ?? nom).lineLimit(1).truncationMode(.tail).foregroundStyle(style)
+            Text(enAttente.map { n in affiche == nil ? n : (n.components(separatedBy: " / ").last ?? n) } ?? affiche ?? nom)
+                .lineLimit(1).truncationMode(.tail).foregroundStyle(style)
+                .onChange(of: nom) { _, _ in enAttente = nil }
                 .onChange(of: etat.renommage) { _, c in
                     if c == cle { brouillon = nom; edition = true; etat.renommage = nil }
                 }
@@ -1283,8 +1461,13 @@ struct NomModifiable: View {
 
     func valider() {
         edition = false
-        let ancien = nom
-        Task { await etat.renommer(cle: cle, ancien: ancien, en: brouillon) }
+        let ancien = nom, nouveau = brouillon.trimmingCharacters(in: .whitespaces)
+        if !nouveau.isEmpty, nouveau != ancien { enAttente = nouveau }
+        Task {
+            await etat.renommer(cle: cle, ancien: ancien, en: brouillon)
+            try? await Task.sleep(for: .seconds(6))
+            enAttente = nil
+        }
     }
 }
 
@@ -1439,8 +1622,8 @@ struct CarteNonClasse: View {
                 LigneSuggeree(d: d, premiere: i == 0)
             }
             if poste.detail.count > premieres.count || !dansFenetre {
-                Button(L("Classer une à une (%d)", poste.detail.count), action: classer)
-                    .buttonStyle(StyleLien()).font(.secondaire)
+                Button(action: classer) { Label(L("Classer une à une (%d)", poste.detail.count), systemImage: "list.bullet") }
+                    .buttonStyle(StyleContour())
                     .padding(.horizontal, 4).padding(.top, 2)
             }
         }
@@ -1478,7 +1661,7 @@ struct LigneSuggeree: View {
             }
             .buttonStyle(StyleLigne())
             if let s = d.suggestion, let nom = nomSuggestion, let p = d.portees.first {
-                let accepter = Button { Task { await etat.classer(p, dans: s) } } label: {
+                let accepter = Button { Task { await etat.classer(p, dans: s, source: d) } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.turn.down.right").font(.legende)
                         Text(nom.nom).lineLimit(1)
@@ -1660,6 +1843,21 @@ struct EcranClasser: View {
     let d: Detail
     var enFile = false
     @State private var infos: InfosSource?
+
+    /// Les portées de la ligne, plus « Ce chemin » quand l'adresse d'un site a un dossier
+    /// (exemple.fr/clients) : une règle plus fine que le site entier.
+    var portees: [Portee] {
+        var p = d.portees
+        guard let adresse = infos?.adresses.first?.texte, let u = URL(string: adresse), let hote = u.host,
+              let premier = u.pathComponents.dropFirst().first, !premier.isEmpty, premier != "/" else { return p }
+        let hoteCourt = hote.hasPrefix("www.") ? String(hote.dropFirst(4)) : hote
+        let motif = "\(hoteCourt)/\(premier)"
+        let section = d.dejaRangee ? "forcer" : "titres"
+        guard !p.contains(where: { $0.motif == motif }) else { return p }
+        let i = (p.firstIndex { $0.motif == d.contexte && ($0.section == "titres" || $0.section == "forcer") }).map { $0 + 1 } ?? p.count
+        p.insert(Portee(libelle: L("Ce chemin : %@", motif), section: section, motif: motif), at: Swift.min(i, p.count))
+        return p
+    }
     @State private var portee: Portee?
     @State private var recherche = ""
     @FocusState private var focus: Bool
@@ -1678,7 +1876,7 @@ struct EcranClasser: View {
     var suggeree: Categorie? { d.suggestion.flatMap { s in etat.categories.first { $0.cle == s } } }
 
     func choisir(_ cle: String) {
-        guard let p = portee ?? d.portees.first else { return }
+        guard let p = portee ?? portees.first else { return }
         Task { await etat.classer(p, dans: cle, enFile: enFile) }
     }
 
@@ -1713,8 +1911,8 @@ struct EcranClasser: View {
                     }
                 }
                 Rangs(espace: 6) {
-                    ForEach(d.portees) { p in
-                        let choisie = (portee ?? d.portees.first)?.id == p.id
+                    ForEach(portees) { p in
+                        let choisie = (portee ?? portees.first)?.id == p.id
                         Button { withAnimation(mouvement(.snappy(duration: 0.15))) { portee = p } } label: { Text(p.libelle).lineLimit(1) }
                             .buttonStyle(StylePastille(choisie: choisie))
                             .help(p.motif)
@@ -1724,7 +1922,7 @@ struct EcranClasser: View {
                     Button { Task { await etat.marquerPartagee(d, enFile: enFile) } } label: {
                         Label(L("Source partagée entre projets"), systemImage: "arrow.triangle.branch").labelStyle(.titleAndIcon)
                     }
-                    .buttonStyle(StyleLien()).font(.system(size: 11))
+                    .buttonStyle(StyleContour())
                     .help(d.motifPartage)
                 }
                 if d.app != "manuel" && !d.app.isEmpty {
@@ -1784,12 +1982,12 @@ struct EcranClasser: View {
             }
         }
         .onAppear {
-            portee = d.portees.first
+            portee = portees.first
             activer()
             focus = true
         }
         .onChange(of: d.id) {
-            portee = d.portees.first
+            portee = portees.first
             recherche = ""
             focus = true
         }
@@ -1866,6 +2064,8 @@ struct EcranOrganiser: View {
     @State private var archivesOuvertes = false
     @State private var saisie: String?
     @State private var fusionDe: String?
+    /// Le projet (préfixe) dont on choisit la cible de fusion, depuis son en-tête.
+    @State private var fusionProjet: String?
     @State private var renommeDomaine: String?
     @State private var renommeBranche: String?
     @State private var dateOuverte: String?
@@ -1955,7 +2155,7 @@ struct EcranOrganiser: View {
 
     static let jour: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
 
-    func ligne(_ c: Categorie, retrait: Bool, niveau: Int = 0) -> some View {
+    func ligne(_ c: Categorie, retrait: Bool, niveau: Int = 0, avantHeures: AnyView? = nil) -> some View {
         let g = groupeCouleur(cle: c.cle, nom: c.nom)
         return AvecSurvol { survol in HStack(spacing: 6) {
             Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(Color.texteDiscret).frame(width: 10)
@@ -1967,6 +2167,8 @@ struct EcranOrganiser: View {
                 .font(.system(size: 13))
             if niveau >= 2 { dateDeMission(c) }
             Spacer()
+            // le « + » d'un projet se place juste avant les heures, comme sur un projet à missions : les heures restent alignées
+            if let a = avantHeures { a }
             resumeListe(c)
         }
         .font(.system(size: 13))
@@ -1995,28 +2197,25 @@ struct EcranOrganiser: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
         }
         .dropDestination(for: String.self) { cles, _ in
-            guard let k = cles.first, let source = trouver(k) else { return false }
+            guard let k = cles.first else { return false }
+            if k.hasPrefix("projet:") {
+                Task { await etat.fondreProjet(String(k.dropFirst(7)), dans: etat.placer(c.nom, famille: c.famille).prefixe) }
+                return true
+            }
+            guard let source = trouver(k) else { return false }
             Task { await etat.imbriquer(source, dans: c) }
             return true
         } isTargeted: { dedans in cible = dedans ? c.cle : (cible == c.cle ? nil : cible) }
         .contextMenu {
-            Button("Renommer") { etat.renommage = c.cle }
-            Menu("Ranger sous") {
-                ForEach(groupes.filter { $0 != c.groupe }, id: \.self) { g in
-                    Button(g) { Task { await etat.rangerSous(c, groupe: g) } }
-                }
-                if c.groupe != nil {
-                    Divider()
-                    Button(L("Sortir de « %@ »", c.groupe!)) { Task { await etat.sortirDuGroupe(c) } }
-                }
+            // même ordre partout : créer, modifier, ranger, fusionner ou archiver, supprimer
+            let racine = retrait && etat.placer(c.nom, famille: c.famille).prefixe == c.nom
+            if racine {
+                Button(L("Nouvelle mission")) { saisie = "mission:" + c.nom }
+                Divider()
             }
-            Menu("Déplacer vers") {
-                ForEach([projets, activites, horsTravail].filter { $0 != c.famille }, id: \.self) { f in
-                    Button(L(f)) { Task { await etat.changerFamille(c, en: f) } }
-                }
-            }
+            Button(L("Renommer")) { etat.renommage = c.cle }
             if c.famille == projets {
-                if !retrait { Button("Couleur…") { couleurOuverte = g } }
+                if !retrait { Button(L("Couleur…")) { couleurOuverte = g } }
                 if etat.projetDeMission(c) != nil {
                     if etat.debutMission(c) == nil {
                         Button(L("Démarrer à une date…")) { dateOuverte = c.cle }
@@ -2025,15 +2224,39 @@ struct EcranOrganiser: View {
                         Button(L("Retirer la date")) { Task { await etat.dater(c, nil) } }
                     }
                 }
-                if c.archivee {
-                    Button("Désarchiver") { Task { await etat.retirer("archives", c.cle, ancien: true, message: L("« %@ » ressorti des archives", c.nom)) } }
-                } else {
-                    Button("Archiver") { Task { await etat.poser("archives", c.cle, true, message: L("« %@ » archivé", c.nom)) } }
+            }
+            Divider()
+            Menu(L("Ranger dans")) {
+                ForEach(groupes.filter { $0 != c.groupe }, id: \.self) { g in
+                    Button(g) { Task { await etat.rangerSous(c, groupe: g) } }
                 }
+                if c.groupe != nil {
+                    Divider()
+                    Button(L("Sortir de « %@ »", c.groupe!)) { Task { await etat.sortirDuGroupe(c) } }
+                }
+            }
+            Menu(L("Nature")) {
+                ForEach([projets, activites, horsTravail], id: \.self) { f in
+                    Button { Task { await etat.changerFamille(c, en: f) } } label: {
+                        if c.famille == f { Label(L(f), systemImage: "checkmark") } else { Text(L(f)) }
+                    }
+                }
+            }
+            if racine {
+                Button(L("Monter")) { Task { await etat.deplacerProjet(c.nom, -1) } }
+                Button(L("Descendre")) { Task { await etat.deplacerProjet(c.nom, 1) } }
             }
             Divider()
             Button(L("Fusionner dans…")) { fusionDe = c.cle }
-            Button("Supprimer", role: .destructive) { Task { await etat.supprimer(c) } }
+            if c.famille == projets {
+                if c.archivee {
+                    Button(L("Désarchiver")) { Task { await etat.retirer("archives", c.cle, ancien: true, message: L("« %@ » ressorti des archives", c.nom)) } }
+                } else {
+                    Button(L("Archiver")) { Task { await etat.poser("archives", c.cle, true, message: L("« %@ » archivé", c.nom)) } }
+                }
+            }
+            Divider()
+            Button(L("Supprimer"), role: .destructive) { Task { await etat.supprimer(c) } }
         }
     }
 
@@ -2082,10 +2305,46 @@ struct EcranOrganiser: View {
         return out
     }
 
+    /// Le projet que désigne ce qu'on glisse : un en-tête de projet, ou la catégorie d'un projet sans mission.
+    func prefixeGlisse(_ k: String) -> String? {
+        if k.hasPrefix("projet:") { return String(k.dropFirst(7)) }
+        guard let c = trouver(k) else { return nil }
+        return etat.placer(c.nom, famille: c.famille).prefixe
+    }
+
+    /// Une fine zone de dépôt au bord d'un projet : un trait d'accent montre où le projet glissé viendra se placer.
+    func zoneInsertion(avant: String?, domaine n: NoeudDomaine, bas: Bool = false) -> some View {
+        let id = "ins:\(n.domaine.nom):\(avant ?? "fin")"
+        return Color.clear
+            .frame(height: 10)
+            .contentShape(Rectangle())
+            .overlay {
+                if cible == id { Capsule().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 12) }
+            }
+            .offset(y: bas ? 5 : -5)
+            .dropDestination(for: String.self) { cles, _ in
+                guard let k = cles.first else { return false }
+                if !k.hasPrefix("projet:"), let c = trouver(k), etat.placer(c.nom, famille: c.famille).prefixe != c.nom {
+                    // une mission glissée entre deux projets devient un projet, à cette place
+                    Task { await etat.promouvoir(c, dans: n.domaine, avant: avant) }
+                    return true
+                }
+                guard let prefixe = prefixeGlisse(k), prefixe != avant else { return false }
+                Task { await etat.placerProjet(prefixe, avant: avant, dans: n.domaine.nom) }
+                return true
+            } isTargeted: { dedans in cible = dedans ? id : (cible == id ? nil : cible) }
+    }
+
     @ViewBuilder func vue(_ r: Rangee) -> some View {
         switch r {
         case .entete(let n, let i): enteteDomaine(n, rang: i, total: etat.domaines.count)
-        case .projet(let p, let n): ligneProjet(p, domaine: n)
+        case .projet(let p, let n):
+            // glisser entre deux projets les réordonne ; sur un projet, en fait une mission
+            ligneProjet(p, domaine: n)
+                .overlay(alignment: .top) { zoneInsertion(avant: p.prefixe, domaine: n) }
+                .overlay(alignment: .bottom) {
+                    if n.projets.last?.prefixe == p.prefixe { zoneInsertion(avant: nil, domaine: n, bas: true) }
+                }
         case .champMission(let p, let n):
             champ(L("Nom de la mission")) { t in Task { await etat.creer("\(p.prefixe) / \(t)", famille: n.domaine.famille) } }
                 .padding(.leading, 32)
@@ -2102,13 +2361,12 @@ struct EcranOrganiser: View {
         }
     }
 
-    /// « + Nouveau … » en bas d'une liste : discret, en couleur d'accent.
+    /// « + Nouveau … » en bas d'une liste : un bouton à contour, qui ferme le bloc.
     func boutonAjout(_ texte: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(texte, systemImage: "plus").font(.system(size: 13, weight: .medium))
-                .padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }
-        .buttonStyle(StyleLien())
+        Button(action: action) { Label(texte, systemImage: "plus") }
+            .buttonStyle(StyleContour())
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Dans la fenêtre : Domaine › Projet › Mission, en une seule liste construite au fil du défilement.
@@ -2215,7 +2473,9 @@ struct EcranOrganiser: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button(L("Nouveau projet")) { saisie = "projet:" + d.nom }
+            Divider()
             Button(L("Renommer")) { renommeDomaine = d.nom }
+            Divider()
             Menu(L("Nature")) {
                 ForEach(["projets", "activites", "hors_travail"], id: \.self) { x in
                     Button { Task { await etat.natureDomaine(d.nom, x) } } label: {
@@ -2226,8 +2486,10 @@ struct EcranOrganiser: View {
             }
             Button(L("Monter")) { Task { await etat.deplacerDomaine(d.nom, -1) } }.disabled(rang == 0)
             Button(L("Descendre")) { Task { await etat.deplacerDomaine(d.nom, 1) } }.disabled(rang == total - 1)
+            Button(L("Trier les projets par ordre alphabétique")) { Task { await etat.trierDomaine(d.nom) } }
+                .disabled((d.ordre ?? []).isEmpty)
             Divider()
-            Button(L("Supprimer le domaine"), role: .destructive) { Task { await etat.supprimerDomaine(d.nom) } }.disabled(total <= 1)
+            Button(L("Supprimer"), role: .destructive) { Task { await etat.supprimerDomaine(d.nom) } }.disabled(total <= 1)
         }
         .dropDestination(for: String.self) { cles, _ in
             guard let k = cles.first else { return false }
@@ -2240,6 +2502,10 @@ struct EcranOrganiser: View {
                 return true
             }
             guard let c = trouver(k) else { return false }
+            if etat.placer(c.nom, famille: c.famille).prefixe != c.nom {
+                Task { await etat.promouvoir(c, dans: d) }
+                return true
+            }
             if n.estGroupe {
                 guard c.nom.components(separatedBy: " / ")[0] != d.nom else { return false }
                 Task { await etat.rangerSous(c, groupe: d.nom) }
@@ -2257,21 +2523,25 @@ struct EcranOrganiser: View {
         let d = n.domaine
         if let c = p.seul {
             AvecSurvol { survol in
-                HStack(spacing: 0) {
-                    ligne(c, retrait: true).fontWeight(.medium)
-                    if survol { boutonMission(p) }
-                }
+                ligne(c, retrait: true, avantHeures: AnyView(boutonMission(p).opacity(survol ? 1 : 0).allowsHitTesting(survol)))
+                    .fontWeight(.medium)
             }
         } else {
             let total = p.cats.reduce(0) { $0 + (etat.secondesFenetre[$1.cle] ?? 0) }
             let choisi = etat.projetChoisi == "groupe:" + p.prefixe
             let replie = replies.contains(p.prefixe)
+            // deux catégories peuvent porter le nom du projet (un dossier renommé et des règles) : ce ne sont pas des missions
+            let aMissions = p.cats.contains { $0.nom != p.prefixe }
             AvecSurvol { survol in
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.texteDiscret)
-                        .rotationEffect(.degrees(replie ? 0 : 90)).frame(width: 10)
-                        .padding(4).touchable(rayon: Rayon.petit).padding(-4)
-                        .onTapGesture { withAnimation(mouvement(.easeOut(duration: 0.15))) { basculer(p.prefixe) } }
+                    if aMissions {
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.texteDiscret)
+                            .rotationEffect(.degrees(replie ? 0 : 90)).frame(width: 10)
+                            .padding(4).touchable(rayon: Rayon.petit).padding(-4)
+                            .onTapGesture { withAnimation(mouvement(.easeOut(duration: 0.15))) { basculer(p.prefixe) } }
+                    } else {
+                        Color.clear.frame(width: 6, height: 10)
+                    }
                     Circle().fill(couleurSerie(serie(cle: p.prefixe, nom: p.prefixe, famille: d.famille))).frame(width: 8, height: 8)
                     if renommeBranche == p.prefixe {
                         TextField("", text: Binding(get: { nouvelles["br"] ?? p.nom }, set: { nouvelles["br"] = $0 }))
@@ -2288,7 +2558,7 @@ struct EcranOrganiser: View {
                             .onTapGesture(count: 2) { renommeBranche = p.prefixe }
                     }
                     Spacer()
-                    if survol { boutonMission(p) }
+                    boutonMission(p).opacity(survol ? 1 : 0).allowsHitTesting(survol)
                     Text(heuresOuRien(total)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.texteDiscret)
                         .frame(width: 52, alignment: .trailing)
                 }
@@ -2304,13 +2574,30 @@ struct EcranOrganiser: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
             }
             .dropDestination(for: String.self) { cles, _ in
-                guard let k = cles.first, !k.hasPrefix("projet:"), let source = trouver(k), !p.cats.contains(where: { $0.cle == k }) else { return false }
-                Task { await etat.rangerSous(source, groupe: p.prefixe) }
+                guard let k = cles.first else { return false }
+                if k.hasPrefix("projet:") {
+                    Task { await etat.fondreProjet(String(k.dropFirst(7)), dans: p.prefixe) }
+                    return true
+                }
+                guard let source = trouver(k), !p.cats.contains(where: { $0.cle == k }) else { return false }
+                Task { await etat.imbriquer(source, dans: p.cats.first { $0.nom == p.prefixe } ?? source) }
                 return true
             } isTargeted: { dedans in cible = dedans ? "proj:" + p.prefixe : (cible == "proj:" + p.prefixe ? nil : cible) }
+            .popover(isPresented: Binding(get: { fusionProjet == p.prefixe }, set: { if !$0 { fusionProjet = nil } }), arrowEdge: .trailing) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("Fusionner « %@ » dans…", p.nom)).font(.corpsFort).padding([.horizontal, .top], 12)
+                    ChoixCategorie { cible in
+                        fusionProjet = nil
+                        Task { await etat.fusionnerProjet(p.cats, nom: p.nom, dans: cible) }
+                    }
+                }
+                .environmentObject(etat)
+            }
             .contextMenu {
                 Button(L("Nouvelle mission")) { saisie = "mission:" + p.prefixe }
+                Divider()
                 Button(L("Renommer")) { renommeBranche = p.prefixe }
+                Divider()
                 Menu(L("Ranger dans")) {
                     ForEach(etat.domaines.filter { $0.nom != d.nom }) { x in
                         Button(x.nom) {
@@ -2321,15 +2608,19 @@ struct EcranOrganiser: View {
                         }
                     }
                 }
+                Button(L("Monter")) { Task { await etat.deplacerProjet(p.prefixe, -1) } }
+                Button(L("Descendre")) { Task { await etat.deplacerProjet(p.prefixe, 1) } }
+                Divider()
+                Button(L("Fusionner dans…")) { fusionProjet = p.prefixe }
+                Button(L("Archiver")) { Task { await etat.archiverProjet(p.cats, nom: p.nom) } }
+                Divider()
+                Button(L("Supprimer"), role: .destructive) { Task { for c in p.cats { await etat.supprimer(c) } } }
             }
         }
     }
 
     func boutonMission(_ p: NoeudProjet) -> some View {
-        Button { saisie = "mission:" + p.prefixe } label: {
-            Label(L("Mission"), systemImage: "plus").font(.system(size: 11, weight: .medium))
-        }
-        .buttonStyle(StyleLien())
+        BoutonIcone(icone: "plus", aide: L("Nouvelle mission"), taille: 18) { saisie = "mission:" + p.prefixe }
         .padding(.horizontal, 8)
     }
 
@@ -2436,6 +2727,10 @@ struct Fenetre: View {
         }
         .padding(16)
         .frame(width: 360)
+        // le panneau n'a pas de menu : ⌘Z y passe par un bouton invisible
+        .background {
+            Button("") { annulerOuTexte(etat) }.keyboardShortcut("z").opacity(0).allowsHitTesting(false)
+        }
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .bottom) {
             if let r = etat.rangement {
@@ -2564,8 +2859,8 @@ struct Fenetre: View {
                             }
                         }
                         if travailTotal > affiches {
-                            Button(L("+ %d autres", travailTotal - affiches)) { ouvrirTemps() }
-                                .buttonStyle(StyleLien()).font(.secondaire)
+                            Button { ouvrirTemps() } label: { Label(L("%d autres", travailTotal - affiches), systemImage: "macwindow") }
+                                .buttonStyle(StyleContour())
                                 .padding(.horizontal, 4).padding(.top, 2)
                         }
                     }
@@ -2639,6 +2934,11 @@ struct TempsApp: App {
                     Task { await etat.exporter(f.string(from: Date())) }
                 }
                 .keyboardShortcut("e")
+            }
+            // ⌘Z défait le dernier geste de Temps ; dans un champ de texte, il garde son rôle habituel
+            CommandGroup(replacing: .undoRedo) {
+                Button(L("Annuler")) { annulerOuTexte(etat) }.keyboardShortcut("z")
+                Button(L("Rétablir")) { NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) }.keyboardShortcut("z", modifiers: [.command, .shift])
             }
             CommandGroup(before: .sidebar) {
                 // ⌘1 Vue d'ensemble, ⌘2 Projets, ⌘3 Bilan ; ⌘0 À classer
@@ -2809,5 +3109,15 @@ struct BanniereErreur: View {
         .font(.corps).foregroundStyle(Color.signal)
         .padding(.vertical, 8).padding(.horizontal, 12)
         .background(RoundedRectangle(cornerRadius: Rayon.grand).fill(Color.fondSignal))
+    }
+}
+
+
+/// ⌘Z : dans un champ de texte, défait la frappe ; ailleurs, défait le dernier geste de Temps.
+@MainActor func annulerOuTexte(_ etat: Etat) {
+    if NSApp.keyWindow?.firstResponder is NSTextView {
+        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+    } else {
+        Task { await etat.annulerDernier() }
     }
 }

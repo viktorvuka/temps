@@ -86,7 +86,12 @@ def ecrire_domaines(liste):
         lignes += ["", "[domaines]  # domaine = { nature (projets, activites, hors_travail), projets }"]
     debut, fin = _section(lignes, "domaines")
     garde = [l for l in lignes[debut + 1:fin] if l.strip().startswith("#") or not l.strip()]
-    nouvelles = [f"{json.dumps(d['nom'], ensure_ascii=False)} = {_valeur({'nature': d['nature'], 'projets': d['projets']})}"
+    def table(d):
+        t = {'nature': d['nature'], 'projets': d['projets']}
+        if d.get('ordre'):
+            t['ordre'] = d['ordre']   # l'ordre choisi à la main ; absent = ordre alphabétique
+        return t
+    nouvelles = [f"{json.dumps(d['nom'], ensure_ascii=False)} = {_valeur(table(d))}"
                  for d in liste if d.get("nom", "").strip()]
     lignes[debut + 1:fin] = [g for g in garde if g.strip().startswith("#")] + nouvelles + [""]
     _ecrire(lignes)

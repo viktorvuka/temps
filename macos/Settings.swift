@@ -340,10 +340,7 @@ struct LigneRegle: View {
             Spacer()
             HStack(spacing: 12) {
                 if r.section != "partages" {
-                Button { choix = true } label: {
-                    Label(L("Déplacer"), systemImage: "arrow.turn.up.right").labelStyle(.titleAndIcon)
-                }
-                .buttonStyle(StyleLien())
+                BoutonIcone(icone: "arrow.turn.up.right", aide: L("Déplacer vers…")) { choix = true }
                 .popover(isPresented: $choix, arrowEdge: .bottom) {
                     ChoixCategorie { cle in
                         choix = false

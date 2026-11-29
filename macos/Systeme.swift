@@ -88,19 +88,44 @@ struct StyleLien: ButtonStyle {
 }
 
 /// Pastille : capsule en 11 medium, fond voile ; choisie, fond accent et texte blanc.
+/// Bouton à contour : une capsule cernée, sans fond, en 11 medium ; un fond léger au survol, plus marqué à l'appui.
+/// C'est le bouton des actions de fin de bloc (« Nouveau projet », « Nouvelle plage »…) et du haut du panneau.
+/// Choisi (une portée de Classer, par exemple) : plein, en couleur d'accent.
 struct StylePastille: ButtonStyle {
     var choisie = false
     func makeBody(configuration: Configuration) -> some View {
         AvecSurvolStyle { survol in
             configuration.label
                 .font(.system(size: 11, weight: choisie ? .semibold : .medium))
-                .foregroundStyle(choisie ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.texteDiscret))
+                .foregroundStyle(choisie ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.primary))
                 .padding(.vertical, 4).padding(.horizontal, 10)
                 .background(Capsule().fill(choisie
                     ? Color.accentColor.opacity(configuration.isPressed ? 0.8 : 1)
-                    : configuration.isPressed ? Color.appui : survol ? Color.primary.opacity(0.1) : Color.voile))
+                    : configuration.isPressed ? Color.appui : survol ? Color.survol : .clear))
+                .overlay(Capsule().strokeBorder(choisie ? Color.clear : Color.primary.opacity(0.18), lineWidth: 1))
                 .contentShape(Capsule())
         }
+    }
+}
+typealias StyleContour = StylePastille
+
+/// Un bouton fait d'une seule icône, pour les actions répétées dans les lignes (déplacer, ajouter une mission, retirer) :
+/// cercle au survol, bulle d'aide et libellé VoiceOver.
+struct BoutonIcone: View {
+    let icone: String
+    let aide: String
+    var couleur: Color = .lien
+    var taille: CGFloat = 22
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icone).font(.system(size: 11, weight: .semibold))
+                .frame(width: taille, height: taille).contentShape(Circle())
+        }
+        .buttonStyle(StyleTouche(forme: .cercle))
+        .foregroundStyle(couleur)
+        .help(aide)
+        .accessibilityLabel(aide)
     }
 }
 
