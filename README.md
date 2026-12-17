@@ -59,9 +59,9 @@ For what happens away from the Mac (a meeting, an appointment, an hour of sketch
 
 ### The easy way: the ready-made app
 
-Download `Temps-1.5-macOS-arm64.zip` from the [Releases](https://github.com/viktorvuka/temps/releases/latest), open it and move `Temps.app` to Applications. It carries everything it needs, Python included: nothing else to install. You need a Mac with Apple silicon (M1 or later) and macOS 14 or later.
+The app, signed and notarised by Apple, is for sale at [tools.vuka.fr/temps](https://tools.vuka.fr/temps/en/): open the DMG and drag `Temps.app` into Applications. It carries everything it needs, Python included, and all 1.x updates are included. You need a Mac with Apple silicon (M1 or later) and macOS 14 or later. Then follow the three first-launch steps below.
 
-The app is not notarized by Apple. On first launch, macOS blocks it: open System Settings > Privacy & Security, scroll down to the message about Temps and click “Open Anyway”. You only do this once. Then follow the first-launch steps below.
+The code stays free: you can always build it yourself.
 
 ### Build it yourself
 
