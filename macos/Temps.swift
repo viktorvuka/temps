@@ -2763,6 +2763,9 @@ struct Fenetre: View {
                     .buttonStyle(StylePastille())
                 Menu {
                     SettingsLink { Text("Réglages…") }
+                    if MisesAJour.partagees.disponibles {
+                        Button(L("Rechercher les mises à jour…")) { MisesAJour.partagees.verifier() }
+                    }
                     Divider()
                     Button("Quitter Temps") { etat.moteur.arreter(); NSApp.terminate(nil) }.keyboardShortcut("q")
                 } label: {
@@ -2902,6 +2905,8 @@ struct EtiquetteBarre: View {
 struct TempsApp: App {
     @StateObject private var etat = Etat()
 
+    init() { _ = MisesAJour.partagees }
+
     var body: some Scene {
         MenuBarExtra {
             Fenetre().environmentObject(etat)
@@ -2928,6 +2933,11 @@ struct TempsApp: App {
             Reglages().environmentObject(etat)
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                if MisesAJour.partagees.disponibles {
+                    Button(L("Rechercher les mises à jour…")) { MisesAJour.partagees.verifier() }
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Exporter le mois en cours…") {
                     let f = DateFormatter(); f.dateFormat = "yyyy-MM"
